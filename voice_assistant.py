@@ -5,16 +5,22 @@ import time
 import re
 import os
 import json
-import struct
-import pyaudio
 from difflib import SequenceMatcher
+
+VOSK_AVAILABLE = False
+try:
+    from vosk import Model, KaldiRecognizer
+    import pyaudio
+    VOSK_AVAILABLE = True
+except ImportError:
+    pass
 
 
 class VoiceAssistant:
-    def __init__(self, use_offline=True):
+    def __init__(self, prefer_offline=True):
         self.recognizer = sr.Recognizer()
         self.microphone = sr.Microphone()
-        self.use_offline = use_offline
+        self.use_offline = False
         self.vosk_model = None
         self.pending_text = ""
         
@@ -32,11 +38,16 @@ class VoiceAssistant:
         }
         
         self._setup_recognizer()
-        self._load_vosk_model()
+        
+        if prefer_offline and VOSK_AVAILABLE:
+            self._load_vosk_model()
         
         print("=" * 60)
         print("🎤 语音助手已启动 (优化版)")
-        print(f"识别模式: {'离线' if self.use_offline and self.vosk_model else '在线'}")
+        if self.use_offline:
+            print("✅ 识别模式: 离线 (Vosk)")
+        else:
+            print("🌐 识别模式: 在线 (Google Speech)")
         print("=" * 60)
         print("可用命令:")
         print("  1. 切换到 [应用名] - 切换到指定应用")
@@ -58,27 +69,29 @@ class VoiceAssistant:
         self.recognizer.non_speaking_duration = 0.2
 
     def _load_vosk_model(self):
-        if not self.use_offline:
+        if not VOSK_AVAILABLE:
+            print("💡 Vosk 离线识别库未安装，使用在线模式")
+            print("   如需离线识别，可运行: pip3 install vosk")
+            self.use_offline = False
             return
         
         try:
-            from vosk import Model, KaldiRecognizer
             model_path = "vosk-model-small-cn-0.22"
             
             if not os.path.exists(model_path):
-                print(f"📥 未找到离线模型 {model_path}，使用在线识别模式")
-                print(f"   如需离线识别，请下载中文模型并解压到当前目录")
-                print(f"   下载地址: https://alphacephei.com/vosk/models")
+                print(f"📥 未找到离线模型 {model_path}")
+                print(f"   可运行 ./download_model.sh 下载模型")
+                print(f"   或手动下载: https://alphacephei.com/vosk/models")
+                print("   现在使用在线识别模式...")
                 self.use_offline = False
                 return
             
             self.vosk_model = Model(model_path)
+            self.use_offline = True
             print("✅ 离线语音模型加载成功")
-        except ImportError:
-            print("⚠️  未安装 Vosk 库，使用在线识别模式")
-            self.use_offline = False
         except Exception as e:
-            print(f"⚠️  离线模型加载失败: {e}，使用在线识别模式")
+            print(f"⚠️  离线模型加载失败: {e}")
+            print("   使用在线识别模式...")
             self.use_offline = False
 
     def _similarity(self, a, b):
@@ -93,10 +106,11 @@ class VoiceAssistant:
         return False
 
     def listen_offline(self):
+        if not VOSK_AVAILABLE or not self.vosk_model:
+            print("⚠️  离线识别不可用，切换到在线模式")
+            return self.listen_online()
+        
         try:
-            from vosk import KaldiRecognizer
-            import pyaudio
-
             p = pyaudio.PyAudio()
             stream = p.open(format=pyaudio.paInt16,
                           channels=1,
@@ -111,7 +125,7 @@ class VoiceAssistant:
             print("\n🎙️  正在听...")
             result_text = ""
             silence_count = 0
-            max_silence = 20
+            max_silence = 30
             
             while True:
                 data = stream.read(4096, exception_on_overflow=False)
@@ -144,7 +158,8 @@ class VoiceAssistant:
                 
         except Exception as e:
             print(f"❌ 离线识别错误: {e}")
-            return None
+            print("   切换到在线模式...")
+            return self.listen_online()
 
     def listen_online(self):
         with self.microphone as source:
