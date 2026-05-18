@@ -296,5 +296,5 @@ class VoiceAssistant:
 
 
 if __name__ == "__main__":
-    assistant = VoiceAssistant(use_offline=True)
+    assistant = VoiceAssistant(prefer_offline=True)
     assistant.run()
